@@ -47,7 +47,7 @@ impl<'w> ReplicationQuery<'w, '_> {
     ) -> (Ptr<'w>, ComponentTicks) {
         debug_assert!(
             self.state
-                .component_access
+                .replicated_access
                 .access()
                 .has_component_read(component_id)
         );
@@ -158,27 +158,31 @@ unsafe impl SystemParam for ReplicationQuery<'_, '_> {
     type Item<'w, 's> = ReplicationQuery<'w, 's>;
 
     fn init_state(world: &mut World) -> Self::State {
-        let mut component_access = FilteredAccess::default();
+        let mut replicated_access = FilteredAccess::default();
 
         let marker_id = world.register_component::<Replicated>();
-        component_access.add_component_read(marker_id);
+        replicated_access.add_component_read(marker_id);
 
         let rules = world.resource::<ReplicationRules>();
         debug!("initializing with {} replication rules", rules.len());
         for rule in rules.iter() {
             for component in &rule.components {
-                component_access
+                replicated_access
                     .access_mut()
                     .add_component_read(component.id);
             }
         }
 
+        let mut source_access = FilteredAccess::matches_everything();
         let declare_reads = world
             .resource_mut::<ConfirmedReplicationSource>()
             .latch_reads();
-        declare_reads(world, component_access.access_mut());
+        declare_reads(world, source_access.access_mut());
 
-        Self::State { component_access }
+        Self::State {
+            replicated_access,
+            source_access,
+        }
     }
 
     fn init_access(
@@ -187,15 +191,18 @@ unsafe impl SystemParam for ReplicationQuery<'_, '_> {
         component_access_set: &mut FilteredAccessSet,
         _world: &mut World,
     ) {
-        let conflicts = component_access_set.get_conflicts_single(&state.component_access);
-        if !conflicts.is_empty() {
-            panic!(
-                "replicated and confirmed-source components in system `{}` shouldn't be in conflict with other system parameters",
-                system_meta.name(),
-            );
+        for access in [&state.replicated_access, &state.source_access] {
+            let conflicts = component_access_set.get_conflicts_single(access);
+            if !conflicts.is_empty() {
+                panic!(
+                    "replicated and confirmed-source components in system `{}` shouldn't be in conflict with other system parameters",
+                    system_meta.name(),
+                );
+            }
         }
 
-        component_access_set.add(state.component_access.clone());
+        component_access_set.add(state.replicated_access.clone());
+        component_access_set.add(state.source_access.clone());
     }
 
     unsafe fn get_param<'world, 'state>(
@@ -210,10 +217,12 @@ unsafe impl SystemParam for ReplicationQuery<'_, '_> {
 
 unsafe impl ReadOnlySystemParam for ReplicationQuery<'_, '_> {}
 
+/// The replication systems' declared access.
 pub(crate) struct ReplicationQueryState {
-    /// All replicated components and the confirmed source's reads, the
-    /// replication systems' declared access.
-    component_access: FilteredAccess,
+    /// The replicated components, on [`Replicated`] entities.
+    replicated_access: FilteredAccess,
+    /// The confirmed source's reads, on every entity.
+    source_access: FilteredAccess,
 }
 
 #[cfg(test)]
@@ -317,6 +326,36 @@ mod tests {
             .add_systems(
                 Update,
                 |_: ReplicationQuery, _: Query<&mut History, Without<Test>>| {},
+            );
+        install_history_source(app.world_mut());
+
+        app.update();
+    }
+
+    #[test]
+    #[should_panic(expected = "History in a way that conflicts")]
+    fn source_read_on_entities_not_replicated() {
+        let mut app = App::new();
+        app.insert_resource(ConfirmedReplicationSource::unset())
+            .init_resource::<ReplicationRules>()
+            .add_systems(
+                Update,
+                |_: ReplicationQuery, _: Query<&mut History, Without<Replicated>>| {},
+            );
+        install_history_source(app.world_mut());
+
+        app.update();
+    }
+
+    #[test]
+    #[should_panic(expected = "shouldn't be in conflict")]
+    fn source_read_on_entities_not_replicated_before() {
+        let mut app = App::new();
+        app.insert_resource(ConfirmedReplicationSource::unset())
+            .init_resource::<ReplicationRules>()
+            .add_systems(
+                Update,
+                |_: Query<&mut History, Without<Replicated>>, _: ReplicationQuery| {},
             );
         install_history_source(app.world_mut());
 

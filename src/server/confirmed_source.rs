@@ -157,10 +157,10 @@ pub(crate) struct ConfirmedHistoryFns {
 /// at the predicted present.
 ///
 /// The components the installed functions read are part of the replication
-/// systems' declared access, so the scheduler never runs a system writing them
-/// concurrently with replication, and rejects one that writes them in a
-/// replication system's own parameters. That access is fixed once the
-/// replication systems initialize, so installing afterwards panics.
+/// systems' declared access on every entity, so the scheduler never runs a
+/// system writing them concurrently with replication, and rejects one that
+/// writes them in a replication system's own parameters. That access is fixed
+/// once the replication systems initialize, so installing afterwards panics.
 #[derive(Resource)]
 pub struct ConfirmedReplicationSource {
     fns: Option<ConfirmedHistoryFns>,
