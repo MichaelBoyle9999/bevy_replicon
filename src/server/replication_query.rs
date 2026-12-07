@@ -275,6 +275,36 @@ mod tests {
     }
 
     #[test]
+    fn query_on_entities_not_replicated() {
+        let mut app = App::new();
+        app.insert_resource(ConfirmedReplicationSource::unset())
+            .init_resource::<ReplicationRegistry>()
+            .init_resource::<ProtocolHasher>()
+            .init_resource::<ReplicationRules>()
+            .replicate::<Test>()
+            .add_systems(
+                Update,
+                |_: ReplicationQuery, _: Query<&mut Test, Without<Replicated>>| {},
+            );
+
+        app.update();
+    }
+
+    #[test]
+    fn source_readonly_query_on_entities_not_replicated() {
+        let mut app = App::new();
+        app.insert_resource(ConfirmedReplicationSource::unset())
+            .init_resource::<ReplicationRules>()
+            .add_systems(
+                Update,
+                |_: ReplicationQuery, _: Query<&History, Without<Replicated>>| {},
+            );
+        install_history_source(app.world_mut());
+
+        app.update();
+    }
+
+    #[test]
     fn not_replicated() {
         let mut app = App::new();
         app.insert_resource(ConfirmedReplicationSource::unset())
