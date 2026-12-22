@@ -103,7 +103,7 @@ impl ConfirmHistory {
         };
 
         let len = end_tick - start_tick + 1; // +1 because the range is inclusive.
-        let range = (1 << len) - 1; // Shift 1 to `len` and then decrement to get `len` of 1's.
+        let range = u64::MAX >> (u64::BITS - len); // Keep the lowest `len` of 1's. Unlike `(1 << len) - 1`, valid for all 64.
         let offset = self.last_tick - end_tick;
         let mask = range << offset;
 
@@ -145,7 +145,7 @@ impl ConfirmHistory {
     pub(super) fn set_last_tick(&mut self, tick: RepliconTick) {
         debug_assert!(tick >= self.last_tick);
         let diff = tick - self.last_tick;
-        self.mask = self.mask.wrapping_shl(diff);
+        self.mask = self.mask.checked_shl(diff).unwrap_or(0);
         self.last_tick = tick;
         self.mask |= 1;
     }
@@ -253,6 +253,17 @@ mod tests {
     }
 
     #[test]
+    fn contains_any_over_whole_mask() {
+        let mut history = ConfirmHistory::new(RepliconTick::new(1));
+        history.confirm(RepliconTick::new(u64::BITS));
+
+        assert!(history.contains_any(RepliconTick::new(1), RepliconTick::new(u64::BITS)));
+        assert!(history.contains_any(RepliconTick::new(1), RepliconTick::new(u64::BITS + 1)));
+        assert!(history.contains_any(RepliconTick::new(1), RepliconTick::new(u64::BITS - 1)));
+        assert!(!history.contains_any(RepliconTick::new(2), RepliconTick::new(u64::BITS - 1)));
+    }
+
+    #[test]
     fn confirm_newer() {
         let mut history = ConfirmHistory::new(RepliconTick::new(1));
         history.confirm(RepliconTick::new(2));
@@ -299,6 +310,17 @@ mod tests {
         assert!(!history.contains(RepliconTick::new(u64::BITS)));
         assert!(history.contains(RepliconTick::new(u64::BITS + 1)));
         assert!(!history.contains(RepliconTick::new(u64::BITS + 2)));
+        assert_eq!(history.first_tick(), RepliconTick::new(1));
+    }
+
+    #[test]
+    fn confirm_past_whole_mask() {
+        let mut history = ConfirmHistory::new(RepliconTick::new(1));
+        history.confirm(RepliconTick::new(u64::BITS + 2));
+        assert_eq!(history.mask(), 0b1);
+
+        assert!(!history.contains(RepliconTick::new(u64::BITS + 1)));
+        assert!(history.contains(RepliconTick::new(u64::BITS + 2)));
         assert_eq!(history.first_tick(), RepliconTick::new(1));
     }
 
